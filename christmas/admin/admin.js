@@ -12,6 +12,11 @@ const liveForm = document.querySelector('#live-form');
 const liveInput = document.querySelector('#live-url');
 const liveStart = document.querySelector('#live-start');
 const liveStop = document.querySelector('#live-stop');
+const localLiveStart = document.querySelector('#local-live-start');
+const localLiveStop = document.querySelector('#local-live-stop');
+const localLiveState = document.querySelector('#local-live-state');
+const localLivePreview = document.querySelector('#local-live-preview');
+const localLiveAudio = document.querySelector('#local-live-audio');
 const programForm = document.querySelector('#program-form');
 const customProgram = document.querySelector('#custom-program');
 const catalogStatus = document.querySelector('#catalog-status');
@@ -28,6 +33,9 @@ let programDirty = false;
 let liveDirty = false;
 let busy = false;
 let openPreview = null;
+let localLive = null;
+let localLiveStarting = false;
+let localLiveStopping = false;
 
 function showNotice(text, error = false) {
     notice.textContent = text;
@@ -48,12 +56,14 @@ function button(text, appearance, handler) {
     return control;
 }
 
-function request(path, payload) {
+function request(path, payload, {signal, keepalive} = {}) {
     const headers = {};
-    if (path === 'admin') headers.Authorization = `Bearer ${localStorage.getItem(tokenKey)}`;
+    if (path === 'admin' || (path === 'local-live' && payload?.action === 'start')) {
+        headers.Authorization = `Bearer ${localStorage.getItem(tokenKey)}`;
+    }
     const method = payload ? 'POST' : 'GET';
     if (payload) headers['Content-Type'] = 'application/json';
-    return fetch(`${api}/${path}`, {headers, method, body: payload ? JSON.stringify(payload) : undefined})
+    return fetch(`${api}/${path}`, {headers, method, body: payload ? JSON.stringify(payload) : undefined, signal, keepalive})
         .then(async (response) => {
             const data = await response.json().catch(() => null);
             if (response.ok && data) return data;
@@ -64,6 +74,7 @@ function request(path, payload) {
 }
 
 function showSignIn(expired = false) {
+    if (localLive) stopLocalLive('송출 대기 중');
     signIn.hidden = false;
     workspace.hidden = true;
     refresh.hidden = true;
@@ -86,12 +97,224 @@ function setBusy(value) {
     busy = value;
     workspace.setAttribute('aria-busy', String(value));
     refresh.disabled = value;
-    skip.disabled = value || !state?.current || Boolean(state.settings.liveUrl);
-    liveStart.disabled = value;
-    liveStop.disabled = value;
-    liveInput.readOnly = value;
+    updateBroadcastControls();
     saveProgram.disabled = value || (programMode === 'custom' && !catalog);
     for (const control of document.querySelectorAll('[data-moderate]')) control.disabled = value;
+}
+
+function updateBroadcastControls() {
+    const otherLocalLive = Boolean(state?.settings.localLive);
+    const anyLocalLive = Boolean(localLive) || otherLocalLive;
+    const hlsLive = Boolean(state?.settings.configuredLiveUrl && state.settings.liveUrl);
+    skip.disabled = busy || !state?.current || hlsLive || anyLocalLive;
+    liveStart.disabled = busy || anyLocalLive;
+    liveStop.disabled = busy;
+    liveInput.readOnly = busy || anyLocalLive;
+    localLiveStart.disabled = busy || anyLocalLive || localLiveStarting || localLiveStopping || hlsLive;
+    localLiveStop.hidden = !localLive;
+}
+
+function showLocalLiveState(text, error = false) {
+    localLiveState.textContent = text;
+    localLiveState.dataset.error = String(error);
+}
+
+function stopLocalLiveRequest(session, leaving = false) {
+    const payload = {action: 'stop', ...session.credentials};
+    if (leaving && navigator.sendBeacon?.(`${api}/local-live`, new Blob([JSON.stringify(payload)], {type: 'application/json'}))) {
+        return Promise.resolve();
+    }
+    return request('local-live', payload, {keepalive: true, signal: AbortSignal.timeout(5000)}).catch(() => {});
+}
+
+function stopLocalLive(message, error = false, leaving = false) {
+    const session = localLive;
+    if (!session) return;
+
+    localLive = null;
+    session.controller.abort();
+    clearTimeout(session.startupTimer);
+    clearTimeout(session.pollTimer);
+    session.peer?.close();
+    session.stream?.getTracks().forEach(track => track.stop());
+    localLivePreview.srcObject = null;
+    localLivePreview.hidden = true;
+    localLiveAudio.hidden = true;
+    showLocalLiveState(message, error);
+
+    if (state?.settings.localLive) state.settings.localLive = '';
+    if (session.credentials) {
+        localLiveStopping = true;
+        stopLocalLiveRequest(session, leaving).finally(() => {
+            localLiveStopping = false;
+            updateBroadcastControls();
+        });
+    }
+    updateBroadcastControls();
+}
+
+function waitForLocalIce(peer, signal) {
+    if (peer.iceGatheringState === 'complete' || signal.aborted) return Promise.resolve();
+    return new Promise(resolve => {
+        const timer = setTimeout(finish, 3000);
+
+        function finish() {
+            clearTimeout(timer);
+            peer.removeEventListener('icegatheringstatechange', onIceChange);
+            signal.removeEventListener('abort', finish);
+            resolve();
+        }
+
+        function onIceChange() {
+            if (peer.iceGatheringState === 'complete') finish();
+        }
+
+        peer.addEventListener('icegatheringstatechange', onIceChange);
+        signal.addEventListener('abort', finish, {once: true});
+    });
+}
+
+function updateLocalLiveConnection(session) {
+    if (localLive !== session) return;
+    if (session.peer.connectionState === 'failed' || session.peer.connectionState === 'closed') {
+        stopLocalLive('로비 TV와 연결이 끊겼어요. 같은 네트워크에 연결한 뒤 다시 시작해 주세요.', true);
+        return;
+    }
+    if (session.active && session.peer.connectionState === 'connected') {
+        session.wasLive = true;
+        clearTimeout(session.startupTimer);
+        showLocalLiveState('로비 TV로 송출 중이에요.');
+    } else if (session.wasLive) {
+        showLocalLiveState('로비 TV에 다시 연결하고 있어요.');
+    }
+}
+
+async function pollLocalLive(session) {
+    const {controller, credentials, peer} = session;
+    let result;
+    try {
+        result = await request('local-live', {action: 'poll', ...credentials}, {
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+        });
+    } catch (error) {
+        if (localLive !== session) return;
+        if (error.status === 410 || error.status === 404) {
+            stopLocalLive('송출이 종료됐어요. 로비 TV를 확인한 뒤 다시 시작해 주세요.', true);
+            return;
+        }
+        showLocalLiveState('송출 상태를 다시 확인하고 있어요.');
+    }
+    if (localLive !== session) return;
+
+    if (result) {
+        if (session.wasLive && !result.active) {
+            stopLocalLive('로비 TV가 송출 연결을 종료했어요.', true);
+            return;
+        }
+        session.active = Boolean(result.active);
+        if (result.answer && !peer.remoteDescription) {
+            try {
+                await peer.setRemoteDescription(result.answer);
+            } catch {
+                if (localLive === session) stopLocalLive('로비 TV와 연결할 수 없어요. 다시 시작해 주세요.', true);
+                return;
+            }
+            if (localLive !== session) return;
+        }
+        updateLocalLiveConnection(session);
+    }
+    if (localLive === session) {
+        session.pollTimer = setTimeout(() => pollLocalLive(session), session.wasLive ? 9000 : 1400);
+    }
+}
+
+async function startLocalLive() {
+    if (localLiveStart.disabled) return;
+    if (!navigator.mediaDevices?.getDisplayMedia || typeof RTCPeerConnection !== 'function') {
+        showLocalLiveState('Windows의 Chrome 또는 Edge에서 관리자 페이지를 열어 주세요.', true);
+        return;
+    }
+
+    const session = {controller: new AbortController()};
+    localLive = session;
+    localLiveStarting = true;
+    updateBroadcastControls();
+    showLocalLiveState('공유할 화면을 선택해 주세요.');
+
+    try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+            video: {width: {ideal: 1920}, height: {ideal: 1080}, frameRate: {ideal: 30}},
+            audio: true,
+            systemAudio: 'include',
+            windowAudio: 'window',
+            selfBrowserSurface: 'exclude',
+        });
+        if (localLive !== session) {
+            stream.getTracks().forEach(track => track.stop());
+            return;
+        }
+        session.stream = stream;
+        for (const track of stream.getTracks()) {
+            track.addEventListener('ended', () => {
+                if (localLive === session) stopLocalLive('브라우저에서 화면 공유를 종료했어요.');
+            }, {once: true});
+        }
+        if (stream.getVideoTracks()[0]?.readyState !== 'live') {
+            stopLocalLive('공유 화면을 열 수 없어요. 화면을 다시 선택해 주세요.', true);
+            return;
+        }
+        session.startupDeadline = Date.now() + 30000;
+        session.startupTimer = setTimeout(() => {
+            if (localLive === session) {
+                stopLocalLive('30초 안에 송출을 시작하지 못했어요. 로비 TV와 네트워크를 확인한 뒤 다시 시도해 주세요.', true);
+            }
+        }, 30000);
+        localLivePreview.muted = true;
+        localLivePreview.srcObject = stream;
+        localLivePreview.hidden = false;
+        localLivePreview.play().catch(() => {});
+        localLiveAudio.textContent = stream.getAudioTracks().length
+            ? '오디오가 포함돼요. 미리 보기에서는 음소거됩니다.'
+            : '공유한 화면에 오디오가 없어요. 소리가 필요하면 오디오 공유 옵션을 켜고 다시 시작하세요.';
+        localLiveAudio.hidden = false;
+        showLocalLiveState('로비 TV 연결을 기다리고 있어요.');
+
+        const peer = new RTCPeerConnection({iceServers: []});
+        session.peer = peer;
+        peer.addEventListener('connectionstatechange', () => updateLocalLiveConnection(session));
+        for (const track of stream.getTracks()) peer.addTrack(track, stream);
+        await peer.setLocalDescription(await peer.createOffer());
+        await waitForLocalIce(peer, session.controller.signal);
+        if (localLive !== session) return;
+
+        const {type, sdp} = peer.localDescription;
+        // Keep the start response alive long enough to stop a session created during cancellation.
+        const {id, secret} = await request('local-live', {action: 'start', offer: {type, sdp}}, {
+            signal: AbortSignal.timeout(Math.max(0, session.startupDeadline - Date.now()) + 5000),
+        });
+        if (!id || !secret) throw new Error('Incomplete local broadcast session');
+        session.credentials = {id, secret};
+        if (localLive !== session) {
+            await stopLocalLiveRequest(session);
+            return;
+        }
+        void pollLocalLive(session);
+    } catch (error) {
+        if (localLive !== session) return;
+        if (error.status === 401 || error.status === 403) {
+            stopLocalLive('');
+            showSignIn(true);
+        } else if (error.name === 'NotAllowedError') {
+            stopLocalLive('화면 공유가 취소됐어요. 다시 시작해 화면을 선택해 주세요.');
+        } else if (error.status === 409) {
+            stopLocalLive(error.message, true);
+        } else {
+            stopLocalLive('화면 송출을 시작하지 못했어요. 공유 창과 네트워크를 확인해 주세요.', true);
+        }
+    } finally {
+        localLiveStarting = false;
+        updateBroadcastControls();
+    }
 }
 
 function showReview(items, type) {
@@ -240,14 +463,23 @@ function renderState() {
 
     const {current, settings} = state;
     document.querySelector('#current-title').textContent = current?.title || '대기 중';
+    liveForm.hidden = !settings.configuredLiveUrl;
     liveStop.hidden = !settings.liveUrl;
     liveStart.textContent = settings.liveUrl ? '생방송 주소 변경' : '생방송 시작';
     document.querySelector('#live-state').textContent = settings.liveUrl
         ? '라이브 입력 설정됨 · 로비 TV에서 재생 상태를 확인하세요.'
-        : settings.configuredLiveUrl
-            ? '성탄절 Stream 입력이 연결되어 있어요. 방송이 시작되면 로비 TV가 자동으로 전환돼요.'
-            : 'Cloudflare Stream 재생 주소(.m3u8)를 입력하세요.';
+        : '성탄절 Stream 입력이 연결되어 있어요. 방송이 시작되면 로비 TV가 자동으로 전환돼요.';
     if (!liveDirty) liveInput.value = settings.liveUrl || settings.configuredLiveUrl || '';
+    if (!localLive) {
+        if (settings.localLive === 'active') {
+            showLocalLiveState('다른 관리자 화면에서 로비 TV로 송출 중이에요.');
+        } else if (settings.localLive === 'negotiating') {
+            showLocalLiveState('다른 관리자 화면에서 로비 TV 연결을 기다리고 있어요.');
+        } else {
+            showLocalLiveState('송출 대기 중');
+        }
+    }
+    updateBroadcastControls();
     if (!programDirty) {
         programMode = Array.isArray(settings.videoIds) ? 'custom' : 'all';
         draftIds = settings.videoIds === null ? (catalog || []).map(item => item.id) : [...settings.videoIds];
@@ -321,6 +553,9 @@ liveForm.addEventListener('submit', (event) => {
     perform({action: 'live', url: url.href}, '라이브 전환을 요청했어요.');
 });
 liveStop.addEventListener('click', () => perform({action: 'live', url: ''}, '생방송을 종료했어요.'));
+localLiveStart.addEventListener('click', startLocalLive);
+localLiveStop.addEventListener('click', () => stopLocalLive('화면 송출을 종료했어요.'));
+window.addEventListener('pagehide', () => stopLocalLive('화면 송출을 종료했어요.', false, true));
 
 programForm.addEventListener('change', (event) => {
     if (event.target.name !== 'program-mode') return;

@@ -4,6 +4,7 @@ import {
     advanceProgram, authorizeScreen, saveInterruptedPosition, selectCatalog, startLive, stopLive, syncLiveInput,
 } from '../src/christmas-state.js';
 import { inspectMovie } from '../src/christmas-media.js';
+import { expireLanPeer, lanOfferFor, updateLanScreen, updateLanSource } from '../src/christmas-peer.js';
 
 const videos = [
     { id: 'a', title: '첫 영상', url: 'https://example.org/a.mp4' },
@@ -94,4 +95,40 @@ test('video parser rejects arbitrary data and truncation', async () => {
     const content = new Uint8Array(20);
     const read = async (start, length) => content.slice(start, start + length);
     assert.equal(await inspectMovie(read, content.length), null);
+});
+
+const description = type => ({ type, sdp: 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n' });
+
+test('LAN signaling pairs with one screen and interrupts only after it connects', () => {
+    const state = { serial: 0, nextVideo: 0, submissions: [] };
+    advanceProgram(state, videos, 1);
+    authorizeScreen(state, 'lobby-tv', 10);
+    assert.equal(updateLanSource(state, videos, { action: 'start', offer: description('answer') }, 12).status, 400);
+    const registration = updateLanSource(state, videos, { action: 'start', offer: description('offer') }, 20);
+    assert.equal(registration.status, 201);
+    const { id, secret } = registration.value;
+    assert.equal(lanOfferFor(state, 'other'), null);
+    assert.equal(lanOfferFor(state, 'lobby-tv').id, id);
+    assert.equal(updateLanScreen(state, videos, { action: 'connected', id, clientId: 'lobby-tv' }, 21).status, 409);
+    assert.equal(updateLanScreen(state, videos, { action: 'answer', id, clientId: 'lobby-tv', answer: description('answer') }, 22).status, 200);
+    assert.equal(state.current.type, 'recorded');
+    assert.equal(updateLanScreen(state, videos, { action: 'connected', id, clientId: 'lobby-tv' }, 23).broadcast, true);
+    assert.equal(state.current.transport, 'lan');
+    assert.equal(state.current.peerId, id);
+    assert.equal(updateLanSource(state, videos, { action: 'stop', id, secret: 'wrong' }, 24).status, 410);
+    assert.equal(updateLanSource(state, videos, { action: 'stop', id, secret }, 25).broadcast, true);
+    assert.equal(state.current.id, 'a');
+    assert.equal(state.lanPeer, null);
+});
+
+test('the LAN picture returns to the recorded program when the source lease is lost', () => {
+    const state = { serial: 0, nextVideo: 0, submissions: [] };
+    advanceProgram(state, videos, 1);
+    authorizeScreen(state, 'lobby-tv', 1);
+    const { id } = updateLanSource(state, videos, { action: 'start', offer: description('offer') }, 1).value;
+    updateLanScreen(state, videos, { action: 'answer', id, clientId: 'lobby-tv', answer: description('answer') }, 2);
+    updateLanScreen(state, videos, { action: 'connected', id, clientId: 'lobby-tv' }, 3);
+    assert.equal(expireLanPeer(state, videos, 31000), true);
+    assert.equal(state.current.id, 'a');
+    assert.equal(state.lanPeer, null);
 });

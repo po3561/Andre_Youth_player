@@ -3,6 +3,7 @@ import {
     advanceProgram, authorizeScreen, saveInterruptedPosition, selectCatalog, startLive, stopLive, syncLiveInput,
 } from './christmas-state.js';
 import { DURATION_LIMIT, VIDEO_LIMIT, inspectMovie } from './christmas-media.js';
+import { expireLanPeer, lanOfferFor, updateLanScreen, updateLanSource } from './christmas-peer.js';
 
 const BASE = '/api/christmas';
 const UUID = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
@@ -78,7 +79,7 @@ async function catalog(env) {
     return data;
 }
 
-async function readJson(request) {
+async function readJson(request, limit = 8192) {
     const reader = request.body?.getReader();
     if (!reader) return {};
     const decoder = new TextDecoder();
@@ -88,7 +89,7 @@ async function readJson(request) {
         const { value, done } = await reader.read();
         if (done) return JSON.parse(body + decoder.decode());
         size += value.length;
-        if (size > 8192) {
+        if (size > limit) {
             await reader.cancel();
             throw new RangeError('Request is too large');
         }
@@ -212,6 +213,14 @@ export default {
                 if (!await isAdmin(request, env)) return fail('관리자 페이지에서 로그인해 주세요.', 401);
                 return method === 'GET' ? await call(stub, 'admin-state') : await call(stub, 'admin', await readJson(request));
             }
+            if (method === 'POST' && ['local-live', 'local-screen'].includes(route)) {
+                const input = await readJson(request, 20_000);
+                if (!input || typeof input !== 'object') return fail('연결 요청을 확인해 주세요.');
+                if (route === 'local-live' && input.action === 'start' && !await isAdmin(request, env)) {
+                    return fail('관리자 페이지에서 로그인해 주세요.', 401);
+                }
+                return await call(stub, route, input);
+            }
             const [name, id, extra] = route.split('/');
             if (id && UUID.test(id) && !extra) {
                 if (name === 'uploads' && method === 'PUT') return await upload(request, env, stub, id);
@@ -289,10 +298,12 @@ export class ChristmasRoom extends DurableObject {
 
     async alarm() {
         if (!this.ctx.getWebSockets().length) return;
-        const { tracks } = await catalog(this.env);
+        const { tracks, videos } = await catalog(this.env);
         const now = Date.now();
         const state = this.load(now);
-        if (this.tick(state, now)) this.broadcast(state, tracks);
+        const expired = expireLanPeer(state, selectCatalog(videos, state.videoIds), now);
+        if (expired) this.save(state);
+        if (this.tick(state, now) || expired) this.broadcast(state, tracks);
         await this.ctx.storage.setAlarm(state.lastMessage + QUIET_MS);
     }
 
@@ -306,6 +317,21 @@ export class ChristmasRoom extends DurableObject {
         const now = Date.now();
         const state = this.load(now);
         const program = selectCatalog(videos, state.videoIds);
+        if (expireLanPeer(state, program, now)) {
+            this.save(state);
+            this.broadcast(state, tracks);
+        }
+
+        if (route === 'local-live' || route === 'local-screen') {
+            const result = route === 'local-live'
+                ? updateLanSource(state, program, input, now)
+                : updateLanScreen(state, program, input, now);
+            if (!result.status || result.status < 400) {
+                this.save(state);
+                if (result.broadcast) this.broadcast(state, tracks);
+            }
+            return json(result.value, result.status);
+        }
 
         if (route === 'state' || route === 'socket') {
             if (!state.current) advanceProgram(state, program, now);
@@ -333,7 +359,7 @@ export class ChristmasRoom extends DurableObject {
                     }
                 }
             }
-            return json({ primary });
+            return json({ primary, peer: primary ? lanOfferFor(state, input.clientId) : null });
         }
         if (route === 'advance') {
             if (state.screen?.clientId !== input.clientId || !state.screen || state.screen.until <= now) {
@@ -358,6 +384,7 @@ export class ChristmasRoom extends DurableObject {
             }
             if (input.reason === 'error') state.lastPlaybackError = now;
             if (state.current.type === 'live') {
+                if (state.current.transport === 'lan') state.lanPeer = null;
                 if (state.autoLiveSession && input.reason === 'ended') state.suppressedLiveSession = state.autoLiveSession;
                 if (state.autoLiveSession && input.reason === 'error') state.streamRetryAt = now + 12_000;
                 state.autoLiveSession = null;
@@ -385,6 +412,7 @@ export class ChristmasRoom extends DurableObject {
                 settings: {
                     videoIds: state.videoIds, liveUrl: state.liveUrl,
                     configuredLiveUrl: this.env.CHRISTMAS_STREAM_HLS || '',
+                    localLive: state.current?.transport === 'lan' ? 'active' : state.lanPeer ? 'negotiating' : '',
                 },
                 current: state.current,
             });
@@ -481,12 +509,17 @@ export class ChristmasRoom extends DurableObject {
         }
         if (input.action === 'live') {
             if (input.url === '') {
+                if (state.current?.transport === 'lan') {
+                    state.lanPeer = null;
+                }
                 if (state.autoLiveSession) state.suppressedLiveSession = state.autoLiveSession;
                 state.autoLiveSession = null;
                 state.liveUrl = '';
                 stopLive(state, program, now);
                 return;
             }
+            if (!this.env.CHRISTMAS_STREAM_HLS) return '이 로비는 현장 직접 송출을 사용합니다.';
+            if (state.lanPeer) return '직접 송출을 종료한 뒤 Stream을 시작해 주세요.';
             const url = httpsUrl(input.url);
             if (!url) return '유효한 Cloudflare Stream 재생 주소를 입력해 주세요.';
             const live = new URL(url);

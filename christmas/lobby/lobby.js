@@ -42,6 +42,8 @@ let lastCheckpoint = 0;
 let pendingAdvance = null;
 let leaseUntil = 0;
 let renewingLease = false;
+let localPeer = null;
+let endingPeer = null;
 
 let tracks = [];
 let trackSignature = "";
@@ -171,11 +173,149 @@ async function renewLease() {
     const wasPrimary = Date.now() < leaseUntil;
     leaseUntil = result.primary ? Date.now() + 28000 : 0;
     if (result.primary && !wasPrimary) refreshState();
+    syncLocalPeer(result.primary ? result.peer : null);
     submitAdvance();
   } catch {
     // A previous lease remains valid until its local expiration.
   } finally {
     renewingLease = false;
+  }
+}
+
+function isLocalLive() {
+  return current?.type === "live" && current.transport === "lan";
+}
+
+function localSignal(id, action, details) {
+  return request("/local-screen", { clientId, id, action, ...details });
+}
+
+function syncLocalPeer(offer) {
+  if (localPeer && localPeer.id !== offer?.id) stopLocalPeer(localPeer, false);
+  if (endingPeer && endingPeer.id !== offer?.id) endingPeer = null;
+  if (!offer) return;
+  if (endingPeer) {
+    notifyLocalPeerEnded(endingPeer);
+  } else if (localPeer) {
+    announceLocalPeer(localPeer);
+  } else {
+    const peer = { id: offer.id, connection: null, stream: null, answerSent: false, ready: false };
+    localPeer = peer;
+    answerLocalPeer(peer, offer.offer);
+  }
+}
+
+function waitForLocalIce(connection) {
+  if (connection.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise((resolve) => {
+    function complete() {
+      clearTimeout(timeout);
+      connection.removeEventListener("icegatheringstatechange", onChange);
+      resolve();
+    }
+
+    function onChange() {
+      if (connection.iceGatheringState === "complete") complete();
+    }
+
+    const timeout = setTimeout(complete, 3000);
+    connection.addEventListener("icegatheringstatechange", onChange);
+  });
+}
+
+async function answerLocalPeer(peer, offer) {
+  try {
+    const connection = new RTCPeerConnection({ iceServers: [] });
+    peer.connection = connection;
+    peer.stream = new MediaStream();
+    connection.addEventListener("track", ({ track }) => {
+      if (peer !== localPeer) return;
+      peer.stream.addTrack(track);
+      if (track.kind === "video") {
+        track.addEventListener("ended", () => {
+          if (!hasLocalVideo(peer)) stopLocalPeer(peer);
+        });
+      }
+      announceLocalPeer(peer);
+    });
+    connection.addEventListener("connectionstatechange", () => updateLocalConnection(peer));
+
+    await connection.setRemoteDescription(offer);
+    if (peer !== localPeer) return;
+    const answer = await connection.createAnswer();
+    if (peer !== localPeer) return;
+    await connection.setLocalDescription(answer);
+    await waitForLocalIce(connection);
+    if (peer !== localPeer || Date.now() >= leaseUntil) return;
+    const { type, sdp } = connection.localDescription;
+    await localSignal(peer.id, "answer", { answer: { type, sdp } });
+    if (peer !== localPeer) return;
+    peer.answerSent = true;
+    announceLocalPeer(peer);
+  } catch {
+    stopLocalPeer(peer);
+  }
+}
+
+function hasLocalVideo(peer) {
+  return peer.stream.getVideoTracks().some((track) => track.readyState === "live");
+}
+
+function updateLocalConnection(peer) {
+  if (peer !== localPeer) return;
+  const state = peer.connection.connectionState;
+  if (state === "disconnected") {
+    peer.disconnectTimer ||= setTimeout(() => stopLocalPeer(peer), 5000);
+    return;
+  }
+
+  clearTimeout(peer.disconnectTimer);
+  peer.disconnectTimer = null;
+  if (state === "failed" || state === "closed") stopLocalPeer(peer);
+  else announceLocalPeer(peer);
+}
+
+async function announceLocalPeer(peer) {
+  if (peer !== localPeer || !peer.answerSent || peer.announcing || peer.announced || Date.now() >= leaseUntil ||
+      peer.connection.connectionState !== "connected" || !hasLocalVideo(peer)) return;
+  peer.announcing = true;
+  peer.ready = true;
+  try {
+    await localSignal(peer.id, "connected");
+    if (peer !== localPeer) return;
+    peer.announced = true;
+    if (isLocalLive() && current.peerId === peer.id && video.srcObject !== peer.stream) loadVideo();
+    refreshState();
+  } catch {
+    // The next lease renewal can retry the connected signal.
+  } finally {
+    peer.announcing = false;
+  }
+}
+
+function stopLocalPeer(peer, notify = true) {
+  if (!peer || peer !== localPeer) return;
+  localPeer = null;
+  clearTimeout(peer.disconnectTimer);
+  peer.connection?.close();
+  if (peer.stream && video.srcObject === peer.stream) loadVideo();
+  if (notify) {
+    endingPeer = { id: peer.id, busy: false, notified: false };
+    notifyLocalPeerEnded(endingPeer);
+  }
+}
+
+async function notifyLocalPeerEnded(entry) {
+  if (entry.busy || entry.notified || Date.now() >= leaseUntil) return;
+  entry.busy = true;
+  try {
+    await localSignal(entry.id, "ended");
+    entry.notified = true;
+    if (entry === endingPeer) refreshState();
+  } catch {
+    // Retry on renewal while this offer still belongs to the primary screen.
+  } finally {
+    entry.busy = false;
   }
 }
 
@@ -331,7 +471,7 @@ function loadHls() {
 
 async function tryVideo() {
   const version = sourceVersion;
-  if (!current || phase === "holding" || !loadedUrl) return;
+  if (!current || phase === "holding" || (!loadedUrl && !video.srcObject)) return;
   video.muted = !soundEnabled;
   try {
     await video.play();
@@ -359,6 +499,7 @@ async function loadVideo() {
     hls = null;
   }
   video.pause();
+  if (video.srcObject) video.srcObject = null;
   video.removeAttribute("src");
   video.load();
 
@@ -370,6 +511,14 @@ async function loadVideo() {
   lastCheckpoint = 0;
   setPhase(current ? "loading" : "idle");
   if (!current) return;
+
+  if (isLocalLive()) {
+    if (localPeer?.ready && localPeer.id === current.peerId && Date.now() < leaseUntil && hasLocalVideo(localPeer)) {
+      video.srcObject = localPeer.stream;
+      tryVideo();
+    }
+    return;
+  }
 
   loadedUrl = mediaUrl(current.url);
   if (!loadedUrl) {
@@ -414,6 +563,7 @@ function prepareOffset() {
 
 function markMovement() {
   if (!current || phase === "holding" || video.paused || video.seeking || video.readyState < 2) return;
+  if (isLocalLive() && !video.srcObject) return;
   if (Math.abs(video.currentTime - lastVideoTime) < .035) return;
   lastVideoTime = video.currentTime;
   lastProgress = Date.now();
@@ -426,6 +576,10 @@ function losePicture() {
 
 function finish(reason) {
   if (!current || pendingAdvance) return;
+  if (isLocalLive()) {
+    if (video.srcObject) stopLocalPeer(localPeer);
+    return;
+  }
   video.pause();
   setPhase("holding");
   pendingAdvance = { serial: current.serial, reason, at: Date.now(), lastAttempt: 0, busy: false };
@@ -463,7 +617,8 @@ function sendCheckpoint(leaving = false) {
 function watchPlayback() {
   const now = Date.now();
   updateConnection();
-  if (!current) return;
+  if (localPeer && now >= leaseUntil) stopLocalPeer(localPeer);
+  if (!current || (isLocalLive() && !video.srcObject)) return;
   if (pendingAdvance) {
     if (pendingAdvance.reason === "error" && now >= leaseUntil && now - pendingAdvance.at > 12000) {
       loadVideo();
@@ -527,14 +682,22 @@ video.addEventListener("waiting", losePicture);
 video.addEventListener("pause", losePicture);
 video.addEventListener("ended", () => finish("ended"));
 video.addEventListener("error", () => {
-  if (loadedUrl && video.error) finish("error");
+  if ((loadedUrl || video.srcObject) && video.error) finish("error");
 });
 audio.addEventListener("playing", highlightTrack);
 audio.addEventListener("pause", highlightTrack);
 audio.addEventListener("ended", () => nextTrack());
 audio.addEventListener("error", () => nextTrack(true));
 
-window.addEventListener("pagehide", () => sendCheckpoint(true));
+window.addEventListener("pagehide", () => {
+  sendCheckpoint(true);
+  if (!localPeer) return;
+  if (Date.now() < leaseUntil) {
+    const body = { clientId, id: localPeer.id, action: "ended" };
+    navigator.sendBeacon(apiBase + "/local-screen", new Blob([JSON.stringify(body)], { type: "application/json" }));
+  }
+  stopLocalPeer(localPeer, false);
+});
 window.addEventListener("online", () => {
   refreshState();
   renewLease();

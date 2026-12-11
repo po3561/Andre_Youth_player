@@ -162,6 +162,20 @@ video {
 }
 .now-playing strong { overflow-wrap: anywhere; }
 .now-playing .hint { margin-top: 0; }
+
+.local-live {
+    margin-top: 12px;
+    padding: 12px;
+    border: 1px solid #cbdacb;
+    border-radius: 9px;
+    background: #f0f5ec;
+}
+
+.local-live h3 { margin: 0 0 6px; font-size: 1rem; }
+.local-live-state { margin: 9px 0 0; font-size: .88rem; font-weight: 730; }
+.local-live-state[data-error="true"] { color: var(--accent); }
+.local-live video { height: auto; aspect-ratio: 16 / 9; object-fit: contain; }
+
 #live-form, #program-form { margin-top: 12px; }
 
 label { display: block; font-size: .86rem; font-weight: 690; }

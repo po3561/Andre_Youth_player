@@ -61,7 +61,20 @@
                         <button id="skip" type="button" class="button secondary">다음 영상</button>
                     </div>
 
-                    <form id="live-form">
+                    <section class="local-live" aria-labelledby="local-live-title">
+                        <h3 id="local-live-title">행사장 화면 송출</h3>
+                        <p class="hint">송출 PC와 로비 TV를 같은 행사장 네트워크에 연결하고 TV에서 로비 화면을 열어 주세요.</p>
+                        <p class="hint">Windows의 Chrome 또는 Edge에서 OBS 전체 화면 프로젝터, 프로젝터가 표시된 전체 화면 또는 브라우저 탭을 선택하세요. 공유 창에 오디오 옵션이 표시되면 켜 주세요.</p>
+                        <p id="local-live-state" class="local-live-state" role="status">송출 대기 중</p>
+                        <video id="local-live-preview" aria-label="송출 화면 미리 보기" autoplay muted playsinline hidden></video>
+                        <p id="local-live-audio" class="hint" hidden></p>
+                        <div class="actions">
+                            <button id="local-live-start" type="button" class="button primary">화면 공유 시작</button>
+                            <button id="local-live-stop" type="button" class="button danger" hidden>화면 송출 종료</button>
+                        </div>
+                    </section>
+
+                    <form id="live-form" hidden>
                         <label for="live-url">HTTPS HLS 주소</label>
                         <input id="live-url" type="url" inputmode="url" spellcheck="false" placeholder="https://…/live.m3u8">
                         <p class="hint" id="live-state"></p>
