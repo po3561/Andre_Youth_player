@@ -28,6 +28,7 @@ bucket_name = "andre-youth-christmas-media"
 
 [vars]
 ROOM_NAME = "christmas"
+CHRISTMAS_STREAM_HLS = "https://customer-mbct4utb1pd78fkl.cloudflarestream.com/d5f5facaabc3a2c557f5eb9469519eb9/manifest/video.m3u8"
 
 [env.staging.vars]
 ROOM_NAME = "staging"

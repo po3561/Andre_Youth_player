@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advanceProgram, authorizeScreen, selectCatalog, startLive, stopLive } from '../src/christmas-state.js';
+import {
+    advanceProgram, authorizeScreen, saveInterruptedPosition, selectCatalog, startLive, stopLive, syncLiveInput,
+} from '../src/christmas-state.js';
 import { inspectMovie } from '../src/christmas-media.js';
 
 const videos = [
@@ -44,6 +46,48 @@ test('playlist selection follows the chosen order and distinguishes empty from d
     assert.deepEqual(selectCatalog(videos, ['b', 'missing', 'a']).map(video => video.id), ['b', 'a']);
     assert.deepEqual(selectCatalog(videos, []), []);
     assert.equal(selectCatalog(videos, null), videos);
+});
+
+test('a live input interrupts the program only when playable and returns to the same video and checkpoint', () => {
+    const state = { serial: 0, nextVideo: 0, submissions: [] };
+    const url = 'https://customer-example.cloudflarestream.com/live-id/manifest/video.m3u8';
+    const recorded = advanceProgram(state, videos, 1000);
+    recorded.offset = 17;
+    recorded.checkpointAt = 19000;
+    assert.equal(syncLiveInput(state, { live: true, session: 'first', playable: false }, url, videos, 20000), false);
+    assert.equal(state.current.type, 'recorded');
+    assert.equal(syncLiveInput(state, { live: true, session: 'first', playable: true }, url, videos, 25000), true);
+    assert.equal(state.current.type, 'live');
+    assert.equal(syncLiveInput(state, null, url, videos, 30000), false);
+    assert.equal(state.current.type, 'live');
+    assert.equal(syncLiveInput(state, { live: false }, url, videos, 35000), true);
+    assert.equal(state.current.id, recorded.id);
+    assert.equal(state.current.offset, 17);
+});
+
+test('auto detection respects manual broadcasts and a stopped live session', () => {
+    const state = { serial: 0, nextVideo: 0, submissions: [] };
+    const url = 'https://customer-example.cloudflarestream.com/live-id/manifest/video.m3u8';
+    const first = { live: true, session: 'first', playable: true };
+    advanceProgram(state, videos, 1000);
+    startLive(state, url, 2000);
+    assert.equal(syncLiveInput(state, { live: false }, url, videos, 3000), false);
+    stopLive(state, videos, 4000);
+    state.suppressedLiveSession = 'first';
+    assert.equal(syncLiveInput(state, first, url, videos, 5000), false);
+    assert.equal(syncLiveInput(state, { ...first, session: 'second' }, url, videos, 7000), true);
+});
+
+test('the TV replaces the previous checkpoint with its exact position at the LIVE cut', () => {
+    const state = { serial: 0, nextVideo: 0, submissions: [] };
+    const url = 'https://customer-example.cloudflarestream.com/live-id/manifest/video.m3u8';
+    const recorded = advanceProgram(state, videos, 1000);
+    recorded.offset = 17;
+    recorded.checkpointAt = 19000;
+    startLive(state, url, 22000);
+    assert.equal(saveInterruptedPosition(state, recorded.serial + 1, 22, 22050), false);
+    assert.equal(saveInterruptedPosition(state, recorded.serial, 20.75, 22100), true);
+    assert.equal(stopLive(state, videos, 35000).offset, 20.75);
 });
 
 test('video parser rejects arbitrary data and truncation', async () => {

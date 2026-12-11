@@ -100,6 +100,11 @@ function readState(state) {
   const item = state.current;
   const nextKey = item ? JSON.stringify([item.type, item.id, item.serial]) : "";
   if (nextKey !== currentKey) {
+    if (item?.type === "live" && current && current.type !== "live" && !video.ended && video.readyState &&
+        Date.now() < leaseUntil) {
+      request("/advance", { clientId, serial: current.serial, offset: video.currentTime, reason: "interrupt" })
+        .catch(() => {});
+    }
     currentKey = nextKey;
     current = item;
     stopMusic();

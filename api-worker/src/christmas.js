@@ -1,5 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
-import { advanceProgram, authorizeScreen, selectCatalog, startLive, stopLive } from './christmas-state.js';
+import {
+    advanceProgram, authorizeScreen, saveInterruptedPosition, selectCatalog, startLive, stopLive, syncLiveInput,
+} from './christmas-state.js';
 import { DURATION_LIMIT, VIDEO_LIMIT, inspectMovie } from './christmas-media.js';
 
 const BASE = '/api/christmas';
@@ -27,6 +29,27 @@ function httpsUrl(value) {
         return url.protocol === 'https:' && !url.username && !url.password ? url.href : '';
     } catch {
         return '';
+    }
+}
+
+async function checkLiveInput(url, currentSession) {
+    try {
+        const response = await fetch(url.replace('/manifest/video.m3u8', '/lifecycle'), {
+            cache: 'no-store', signal: AbortSignal.timeout(2500),
+        });
+        if (!response.ok) return null;
+        const status = await response.json();
+        if (!status.isInput || typeof status.live !== 'boolean') return null;
+        if (!status.live) return { live: false };
+        if (typeof status.videoUID !== 'string' || !status.videoUID) return null;
+        const session = status.videoUID;
+        if (session === currentSession) return { live: true, session, playable: true };
+        const manifest = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(2500) });
+        const playable = manifest.status === 200;
+        await manifest.body?.cancel();
+        return { live: true, session, playable };
+    } catch {
+        return null;
     }
 }
 
@@ -298,12 +321,27 @@ export class ChristmasRoom extends DurableObject {
         if (route === 'screen') {
             if (!input.clientId || !UUID.test(input.clientId)) return fail('화면 식별값이 올바르지 않습니다.');
             const primary = authorizeScreen(state, input.clientId, now);
-            if (primary) this.save(state);
+            if (primary) {
+                this.save(state);
+                const url = this.env.CHRISTMAS_STREAM_HLS;
+                if (url) {
+                    const status = await checkLiveInput(url, state.autoLiveSession);
+                    const latest = this.load(Date.now());
+                    if (syncLiveInput(latest, status, url, selectCatalog(videos, latest.videoIds), Date.now())) {
+                        this.save(latest);
+                        this.broadcast(latest, tracks);
+                    }
+                }
+            }
             return json({ primary });
         }
         if (route === 'advance') {
             if (state.screen?.clientId !== input.clientId || !state.screen || state.screen.until <= now) {
                 return fail('기준 송출 화면에서만 재생 위치를 변경할 수 있습니다.', 409);
+            }
+            if (input.reason === 'interrupt') {
+                if (saveInterruptedPosition(state, input.serial, input.offset, now)) this.save(state);
+                return json({ ok: true });
             }
             if (!state.current || state.current.serial !== input.serial) return json(this.snapshot(state, tracks));
             if (input.reason === 'checkpoint') {
@@ -320,6 +358,9 @@ export class ChristmasRoom extends DurableObject {
             }
             if (input.reason === 'error') state.lastPlaybackError = now;
             if (state.current.type === 'live') {
+                if (state.autoLiveSession && input.reason === 'ended') state.suppressedLiveSession = state.autoLiveSession;
+                if (state.autoLiveSession && input.reason === 'error') state.streamRetryAt = now + 12_000;
+                state.autoLiveSession = null;
                 state.liveUrl = '';
                 stopLive(state, program, now);
             } else {
@@ -341,7 +382,10 @@ export class ChristmasRoom extends DurableObject {
                     previewUrl: BASE + '/media/' + item.id + '?preview=' + token,
                 })),
                 messages: state.chat.filter(item => !item.system),
-                settings: { videoIds: state.videoIds, liveUrl: state.liveUrl },
+                settings: {
+                    videoIds: state.videoIds, liveUrl: state.liveUrl,
+                    configuredLiveUrl: this.env.CHRISTMAS_STREAM_HLS || '',
+                },
                 current: state.current,
             });
         }
@@ -437,6 +481,8 @@ export class ChristmasRoom extends DurableObject {
         }
         if (input.action === 'live') {
             if (input.url === '') {
+                if (state.autoLiveSession) state.suppressedLiveSession = state.autoLiveSession;
+                state.autoLiveSession = null;
                 state.liveUrl = '';
                 stopLive(state, program, now);
                 return;
@@ -447,6 +493,7 @@ export class ChristmasRoom extends DurableObject {
             if (!(live.hostname.endsWith('.cloudflarestream.com') || live.hostname === 'videodelivery.net') ||
                 !live.pathname.endsWith('.m3u8')) return 'Cloudflare Stream HLS 주소(.m3u8)를 입력해 주세요.';
             state.liveUrl = url;
+            state.autoLiveSession = null;
             startLive(state, url, now);
             return;
         }

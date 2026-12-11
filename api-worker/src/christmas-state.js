@@ -53,6 +53,14 @@ export function startLive(state, url, now) {
     return start(state, { type: 'live', id: 'live', title: '성탄 라이브', url }, now);
 }
 
+export function saveInterruptedPosition(state, serial, offset, now) {
+    if (state.current?.type !== 'live' || state.interrupted?.serial !== serial ||
+        !Number.isFinite(offset) || offset < 0) return false;
+    state.interrupted.offset = offset;
+    state.interrupted.checkpointAt = now;
+    return true;
+}
+
 export function stopLive(state, videos, now) {
     if (state.current?.type !== 'live') return state.current;
     const item = state.interrupted;
@@ -60,4 +68,22 @@ export function stopLive(state, videos, now) {
     return item
         ? start(state, item, now, item.offset)
         : advanceProgram(state, videos, now);
+}
+
+export function syncLiveInput(state, status, url, videos, now) {
+    if (!status) return false;
+    if (!status.live) {
+        if (!state.autoLiveSession) return false;
+        state.autoLiveSession = null;
+        state.liveUrl = '';
+        stopLive(state, videos, now);
+        return true;
+    }
+    if (state.current?.type === 'live' && !state.autoLiveSession) return false;
+    if (!status.playable || state.autoLiveSession === status.session ||
+        state.suppressedLiveSession === status.session || now < (state.streamRetryAt || 0)) return false;
+    state.autoLiveSession = status.session;
+    state.liveUrl = url;
+    startLive(state, url, now);
+    return true;
 }

@@ -244,8 +244,10 @@ function renderState() {
     liveStart.textContent = settings.liveUrl ? '생방송 주소 변경' : '생방송 시작';
     document.querySelector('#live-state').textContent = settings.liveUrl
         ? '라이브 입력 설정됨 · 로비 TV에서 재생 상태를 확인하세요.'
-        : 'Cloudflare Stream 재생 주소(.m3u8)를 입력하세요.';
-    if (!liveDirty) liveInput.value = settings.liveUrl;
+        : settings.configuredLiveUrl
+            ? '성탄절 Stream 입력이 연결되어 있어요. 방송이 시작되면 로비 TV가 자동으로 전환돼요.'
+            : 'Cloudflare Stream 재생 주소(.m3u8)를 입력하세요.';
+    if (!liveDirty) liveInput.value = settings.liveUrl || settings.configuredLiveUrl || '';
     if (!programDirty) {
         programMode = Array.isArray(settings.videoIds) ? 'custom' : 'all';
         draftIds = settings.videoIds === null ? (catalog || []).map(item => item.id) : [...settings.videoIds];
