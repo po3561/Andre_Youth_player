@@ -11,6 +11,29 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@500;700;800;900&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="index.css?v=3.3">
+    <style>
+        .christmas-send {
+            align-self: center;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            min-height: 44px;
+            flex-shrink: 0;
+            margin: 5px 0 4px;
+            padding: 9px 25px;
+            border: 1px solid #d79755;
+            border-radius: 999px;
+            background: #943831;
+            color: #fff4dd;
+            box-shadow: 0 4px 20px #94383145;
+            font-size: .92rem;
+            font-weight: 800;
+            text-decoration: none;
+        }
+        .christmas-send:hover { background: #aa4338; }
+        .christmas-send:focus-visible { outline: 2px solid #ffdfab; outline-offset: 3px; }
+    </style>
 </head>
 <body>
     <!-- Splash Screen -->
@@ -62,6 +85,16 @@
             <input type="range" id="volume-slider" min="0" max="100" value="80">
             <i class="fa-solid fa-volume-high"></i>
         </div>
+
+        <a id="christmas-send" class="christmas-send" href="send/">
+            <i class="fa-solid fa-gift" aria-hidden="true"></i>
+            영상 송출하기
+        </a>
+        <script>
+            if (location.hostname.endsWith('.github.io')) {
+                document.getElementById('christmas-send').href = 'https://andre-youth-christmas.ej210651392.workers.dev/send/';
+            }
+        </script>
 
         <!-- Dynamic Island D-Day Promo Banner -->
         <div id="promo-banner-card" class="dynamic-island-banner hidden">

@@ -4,7 +4,10 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test",
+    "build:christmas": "node scripts/build-christmas.mjs",
+    "dev:christmas": "npm run build:christmas && wrangler dev --config wrangler.christmas.toml",
+    "deploy:christmas": "npm run build:christmas && wrangler deploy --config wrangler.christmas.toml"
   },
   "keywords": [],
   "author": "",
@@ -12,5 +15,8 @@
   "type": "module",
   "devDependencies": {
     "wrangler": "^4.127.0"
+  },
+  "dependencies": {
+    "hls.js": "1.7.5"
   }
 }

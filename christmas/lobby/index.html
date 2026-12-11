@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#061e20">
+  <title>성탄절 로비 TV | ANDRE YOUTH</title>
+  <link rel="preload" as="image" href="./assets/christmas-village.webp" fetchpriority="high">
+  <link rel="preload" as="image" href="./assets/santa-sleigh.webp">
+  <link rel="stylesheet" href="./lobby.css">
+  <script src="./lobby.js" defer></script>
+</head>
+<body>
+  <div class="screen" id="screen">
+    <canvas id="snow" aria-hidden="true"></canvas>
+    <header class="masthead">
+      <h1 class="brand">
+        <svg aria-hidden="true" viewBox="0 0 44 46" fill="none">
+          <path d="M22 43V3M15.5 11h13M18 20 3 32v11m23-23 15 12v11" />
+        </svg>
+        <span>ANDRE YOUTH</span>
+      </h1>
+      <div class="ornament" aria-hidden="true">
+        <span></span>
+        <svg viewBox="0 0 40 46">
+          <path d="m20 0 2.4 18.1L32 11l-7.2 9.5L40 23l-15.2 2.5L32 35l-9.6-7.1L20 46l-2.4-18.1L8 35l7.2-9.5L0 23l15.2-2.5L8 11l9.6 7.1Z" />
+        </svg>
+        <span></span>
+      </div>
+      <div class="sleigh-route" aria-hidden="true">
+        <div class="sleigh">
+          <div class="sleigh-trail"></div>
+          <img src="./assets/santa-sleigh.webp" width="950" height="380" alt="">
+        </div>
+      </div>
+    </header>
+    <main class="lobby">
+      <section class="side chat" aria-labelledby="chat-title">
+        <h2 id="chat-title" class="section-title">
+          <svg class="holly" aria-hidden="true" viewBox="0 0 36 35">
+            <path fill="#8ba977" d="M15 17C17 7 21 5 29 3l-1 6 5 1c-3 5-7 8-15 9L32 8l-3 12 4 2c-6 4-11 5-18 1Z" />
+            <path fill="#b4b37b" d="M15 19C7 16 4 10 4 5l4 2 3-3c4 4 6 9 5 15Z" />
+            <path fill="none" stroke="#d5c88f" stroke-width="1" d="m14 23 13-13m-13 9L8 9m7 13 12-2" />
+            <circle cx="11" cy="25" r="4.5" fill="#d36049" />
+            <circle cx="17.5" cy="28.5" r="4.6" fill="#b63d32" />
+            <circle cx="7" cy="30" r="3.6" fill="#9e3634" />
+          </svg>
+          성탄 채팅
+        </h2>
+        <div class="chat-window" id="chat-window" role="log" aria-labelledby="chat-title" aria-relevant="additions">
+          <ol class="chat-list" id="chat-list"></ol>
+          <p class="side-empty" id="chat-empty">아직 올라온 성탄 인사가 없어요.</p>
+        </div>
+      </section>
+
+      <section class="broadcast" aria-label="로비 송출 영상">
+        <div class="stage" id="stage" data-mode="idle">
+          <div class="standby">
+            <svg class="standby-star" viewBox="0 0 76 86" aria-hidden="true">
+              <path d="M38 0 42 34 61 19 47 38 76 43 47 48 61 67 42 52 38 86 34 52 15 67 29 48 0 43 29 38 15 19 34 34Z" />
+            </svg>
+            <p class="standby-greeting">Merry Christmas</p>
+            <p class="standby-status" id="standby-status">상영을 기다리는 중입니다</p>
+          </div>
+          <video id="broadcast-video" muted playsinline preload="auto" disablepictureinpicture></video>
+          <div class="stage-bar">
+            <p class="now-title" id="now-title" hidden></p>
+            <span class="live-indicator" id="live-indicator" hidden>LIVE</span>
+            <div class="controls">
+              <p class="connection" id="connection-status" role="status" hidden>연결 복구 중</p>
+              <button id="sound" type="button" title="소리 켜기" aria-label="소리 켜기">
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M11 5 5.5 9H2.5v6h3L11 19Z" />
+                  <path class="sound-wave" d="M15 8c2.3 2.2 2.3 5.8 0 8m2.7-10.8a9.3 9.3 0 0 1 0 13.6" />
+                  <path class="sound-off" d="m16 9 5 6m0-6-5 6" />
+                </svg>
+              </button>
+              <button id="fullscreen" type="button" title="전체 화면" aria-label="전체 화면">
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path class="expand" d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6" />
+                  <path class="collapse" d="M3 9h6V3m12 6h-6V3M9 21v-6H3m12 6v-6h6" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+        <audio id="idle-music" preload="none"></audio>
+      </section>
+
+      <section class="side playlist" aria-labelledby="playlist-title">
+        <h2 id="playlist-title" class="section-title">
+          <svg class="music-note" viewBox="0 0 26 26" aria-hidden="true">
+            <path fill="currentColor" d="M10 5.3 24 2v16.6c-.1 2-2.1 3.5-4.4 3.5-1.9 0-3.2-1-3.2-2.4 0-1.9 2-3.4 4.4-3.4.4 0 .8.1 1.1.2V8L12 10.3v11c-.1 2-2.1 3.5-4.4 3.5-1.9 0-3.2-1-3.2-2.4 0-1.9 2-3.4 4.4-3.4.4 0 .8.1 1.2.2Z" />
+          </svg>
+          찬양 플레이리스트
+        </h2>
+        <div class="playlist-window" id="playlist-window">
+          <ol class="track-list" id="track-list"></ol>
+          <p class="side-empty" id="playlist-empty">찬양곡을 준비하고 있어요.</p>
+        </div>
+      </section>
+    </main>
+
+    <template id="chat-template">
+      <li class="chat-card">
+        <span class="chat-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="m12 0 1.6 9 6.3-4.9-4.9 6.3L24 12l-9 1.6 4.9 6.3-6.3-4.9L12 24l-1.6-9-6.3 4.9L9 13.6 0 12l9-1.6-4.9-6.3L10.4 9Z" /></svg>
+        </span>
+        <div class="chat-content"><p class="chat-name"></p><p class="chat-text"></p></div>
+      </li>
+    </template>
+    <template id="track-template">
+      <li class="track">
+        <div class="track-art" aria-hidden="true">
+          <svg viewBox="0 0 26 26"><path fill="currentColor" d="M10 5.3 24 2v16.6c-.1 2-2.1 3.5-4.4 3.5-1.9 0-3.2-1-3.2-2.4 0-1.9 2-3.4 4.4-3.4.4 0 .8.1 1.1.2V8L12 10.3v11c-.1 2-2.1 3.5-4.4 3.5-1.9 0-3.2-1-3.2-2.4 0-1.9 2-3.4 4.4-3.4.4 0 .8.1 1.2.2Z" /></svg>
+        </div>
+        <div class="track-info"><p class="track-title"></p><p class="track-artist"></p></div>
+        <span class="equalizer" aria-hidden="true"><i></i><i></i><i></i></span>
+      </li>
+    </template>
+  </div>
+</body>
+</html>

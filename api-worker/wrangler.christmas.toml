@@ -1,0 +1,41 @@
+name = "andre-youth-christmas"
+main = "src/christmas.js"
+compatibility_date = "2026-12-10"
+workers_dev = true
+upload_source_maps = true
+
+[observability]
+enabled = true
+head_sampling_rate = 0.1
+
+[assets]
+directory = ".christmas-dist"
+binding = "ASSETS"
+html_handling = "auto-trailing-slash"
+run_worker_first = ["/api/christmas/*"]
+
+[[durable_objects.bindings]]
+name = "CHRISTMAS_ROOM"
+class_name = "ChristmasRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChristmasRoom"]
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "andre-youth-christmas-media"
+
+[vars]
+ROOM_NAME = "christmas"
+
+[env.staging.vars]
+ROOM_NAME = "staging"
+
+[[env.staging.durable_objects.bindings]]
+name = "CHRISTMAS_ROOM"
+class_name = "ChristmasRoom"
+
+[[env.staging.r2_buckets]]
+binding = "MEDIA"
+bucket_name = "andre-youth-christmas-media"

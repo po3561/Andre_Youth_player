@@ -1,5 +1,7 @@
 # Dependencies
 node_modules/
+api-worker/.christmas-dist/
+api-worker/.wrangler/
 
 # Firebase (Hosting은 사용하지 않음 - DB 서버 전용)
 firebase.json

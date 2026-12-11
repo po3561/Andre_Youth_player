@@ -21,9 +21,12 @@
 
     <div class="admin-container">
         <header class="admin-header">
-            <div class="nav-side nav-side-left">
+            <div class="nav-side nav-side-left" style="display: flex; gap: 6px; align-items: center;">
                 <a href="index.html" class="icon-btn header-text-btn" aria-label="플레이어로 돌아가기" title="플레이어로 돌아가기">
                     <i class="fa-solid fa-chevron-left"></i> <span class="header-btn-text">플레이리스트</span>
+                </a>
+                <a id="christmas-admin-link" href="christmas/admin/" class="icon-btn header-text-btn" aria-label="성탄절 로비 관리" title="성탄절 로비 관리">
+                    <i class="fa-solid fa-gift" aria-hidden="true"></i> <span class="header-btn-text">성탄절 로비</span>
                 </a>
             </div>
             <div class="nav-title">
@@ -39,6 +42,11 @@
                 </button>
             </div>
         </header>
+        <script>
+            if (location.hostname.endsWith('.github.io')) {
+                document.getElementById('christmas-admin-link').href = 'https://andre-youth-christmas.ej210651392.workers.dev/christmas/admin/';
+            }
+        </script>
         <!-- Admin Mobile Navigation Tab Bar -->
         <div class="admin-tab-bar">
             <button class="tab-btn active" data-tab="tab-music">

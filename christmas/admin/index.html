@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#142b24">
+    <meta name="robots" content="noindex">
+    <title>성탄절 로비 관리 | Andre Youth</title>
+    <link rel="stylesheet" href="./admin.css">
+    <script src="./admin.js" defer></script>
+</head>
+<body>
+    <header class="site-header">
+        <div class="header-inner">
+            <a href="/admin.html" class="back-link"><span aria-hidden="true">←</span> 플레이리스트 관리자</a>
+            <h1>성탄절 로비 관리</h1>
+        </div>
+    </header>
+
+    <main>
+        <section id="sign-in" class="panel" hidden>
+            <h2>관리자 로그인이 필요해요</h2>
+            <p id="sign-in-note" class="hint">플레이리스트의 자물쇠 버튼으로 로그인한 뒤 성탄절 로비 관리로 돌아오세요.</p>
+            <a href="/admin.html" class="button primary">플레이리스트 관리자 열기</a>
+        </section>
+
+        <div class="toolbar">
+            <p id="notice" class="notice" role="status"></p>
+            <button id="refresh" type="button" class="button secondary" hidden>새로고침</button>
+        </div>
+
+        <div id="workspace" class="workspace" hidden>
+            <div class="column">
+                <section class="panel" aria-labelledby="video-title">
+                    <div class="section-title">
+                        <h2 id="video-title">도착한 영상</h2>
+                        <span id="video-count" class="count"></span>
+                    </div>
+                    <p class="hint">영상과 소리를 확인하고 승인하면 대기열에 추가돼요.</p>
+                    <ul class="review-list" id="submissions"></ul>
+                </section>
+
+                <section class="panel" aria-labelledby="chat-title">
+                    <div class="section-title">
+                        <h2 id="chat-title">로비 채팅</h2>
+                        <span id="chat-count" class="count"></span>
+                    </div>
+                    <p class="hint">승인한 메시지만 로비 화면에 표시돼요.</p>
+                    <ul class="review-list" id="messages"></ul>
+                </section>
+            </div>
+
+            <div class="column">
+                <section class="panel" aria-labelledby="broadcast-title">
+                    <h2 id="broadcast-title">로비 송출</h2>
+                    <div class="now-playing">
+                        <div>
+                            <p class="hint">현재 송출</p>
+                            <strong id="current-title">대기 중</strong>
+                        </div>
+                        <button id="skip" type="button" class="button secondary">다음 영상</button>
+                    </div>
+
+                    <form id="live-form">
+                        <label for="live-url">HTTPS HLS 주소</label>
+                        <input id="live-url" type="url" inputmode="url" spellcheck="false" placeholder="https://…/live.m3u8">
+                        <p class="hint" id="live-state"></p>
+                        <div class="actions">
+                            <button id="live-start" type="submit" class="button primary">생방송 시작</button>
+                            <button id="live-stop" type="button" class="button secondary" hidden>생방송 종료</button>
+                        </div>
+                    </form>
+                </section>
+
+                <section class="panel" aria-labelledby="program-title">
+                    <h2 id="program-title">쇼츠 재생 목록</h2>
+                    <form id="program-form">
+                        <fieldset>
+                            <legend class="visually-hidden">재생 목록 구성</legend>
+                            <label class="radio"><input type="radio" name="program-mode" value="all"> 전체 쇼츠 순서대로 재생</label>
+                            <label class="radio"><input type="radio" name="program-mode" value="custom"> 목록 직접 구성</label>
+                        </fieldset>
+                        <p id="catalog-status" class="hint"></p>
+                        <div id="custom-program" hidden>
+                            <ol id="program-list" class="program-list"></ol>
+                            <div class="add-short">
+                                <div>
+                                    <label for="available-shorts">추가할 쇼츠</label>
+                                    <select id="available-shorts"></select>
+                                </div>
+                                <button id="add-short" type="button" class="button secondary">추가</button>
+                            </div>
+                        </div>
+                        <button id="save-program" type="submit" class="button primary">재생 목록 저장</button>
+                    </form>
+                </section>
+            </div>
+        </div>
+    </main>
+</body>
+</html>
