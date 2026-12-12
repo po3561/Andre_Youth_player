@@ -335,8 +335,8 @@ ol { margin: 0; padding: 0; list-style: none; }
 
 .live-indicator {
   position: absolute;
-  top: calc(-31.08 * var(--u));
-  left: calc(.83 * var(--u));
+  z-index: 1;
+  inset: calc(.83 * var(--u)) auto auto calc(.83 * var(--u));
   display: flex;
   align-items: center;
   gap: calc(.31 * var(--u));
